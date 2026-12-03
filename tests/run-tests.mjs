@@ -116,6 +116,48 @@ assert(App.page.getState().appointments.length === appointmentsBefore + 2, "book
   assert(/ride is on the care plan/i.test(answer), "ride confirmation is reported", answer.slice(0, 200));
 }
 
+// --- Simulated partner bridge ---
+// In a browser, Engine.registerRemoteActions loads the peer's bridge
+// page and registers the actions it exposes under the peer's scope.
+// Node has no document, so the suite registers the same read the real
+// RxGuard bridge exposes (check_drug_interactions, availability
+// "bridge", callerOrigins "*"), with an executor returning the shape
+// its audit returns. The peer's own agents then reach it through the
+// registry - the path the dropped-argument bug broke: the real
+// interaction_auditor declares a `medications` parameter, and agent
+// delegation used to forward only `request`, so the auditor was handed
+// an empty string and its check was called with medications: [].
+const bridgeCalls = [];
+engine.actions.register(
+  { base: PARTNER_PREFIX, network: "rxguard_commons", origin: "https://ihnpop.github.io" },
+  {
+    name: "check_drug_interactions",
+    description: "Audit a list of medication names for deterministic drug-drug interactions, therapeutic duplications, and spacing conflicts. Returns severity levels and official citations without accessing any private patient profile.",
+    inputSchema: {
+      type: "object",
+      properties: { medications: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 2, maxLength: 60 } } },
+      required: ["medications"],
+      additionalProperties: false,
+    },
+    effect: "read",
+    availability: "bridge",
+    callerOrigins: ["*"],
+  },
+  async (args) => {
+    bridgeCalls.push(args);
+    return {
+      overallStatus: "CAUTION_OR_SPACING_NEEDED",
+      counts: { contraindicated: 0, major: 0, moderate: 2, minor: 0 },
+      interactions: [
+        { drugs: ["ibuprofen", "lisinopril"], severity: "MODERATE", note: "Ibuprofen can raise blood pressure and reduce the effect of lisinopril." },
+        { drugs: ["ibuprofen", "metformin"], severity: "MODERATE", note: "Ibuprofen can reduce kidney function; while kidneys are under strain, metformin can build up in the body." },
+      ],
+      duplications: [],
+      disclaimer: "Informational evidence from curated rules only.",
+    };
+  },
+);
+
 // --- Turn 6: safety check with the partner network ---
 consentLog.length = 0;
 answer = await engine.runTurn("Is ibuprofen safe with Margaret's current medicines?");
@@ -127,6 +169,17 @@ assert(/RxGuard|independent/i.test(answer), "safety answer credits the independe
 // re-delegated on every step until "I used up my steps...".
 assert(!/used up my steps/i.test(answer), "partner check completes instead of exhausting its steps", answer.slice(0, 400));
 assert(/blood pressure/i.test(answer), "partner check's own findings are relayed", answer.slice(0, 400));
+// Regression (dropped delegation arguments): the bridge check must
+// actually run, with the medicines the auditor was delegated - on the
+// broken dispatch it was never called (empty medications failed
+// validation first) and the failure was misreported as a declined or
+// skipped request.
+assert(bridgeCalls.length === 1, "partner bridge check ran exactly once", `calls: ${bridgeCalls.length}`);
+assert(Array.isArray(bridgeCalls[0]?.medications) && bridgeCalls[0].medications.length >= 4
+  && bridgeCalls[0].medications.some((m) => /ibuprofen/i.test(m)),
+  "bridge check received the delegated medications", JSON.stringify(bridgeCalls[0] || null));
+assert(/Independent check from RxGuard Commons/.test(answer), "completed partner check carries the independent-check label", answer.slice(0, 400));
+assert(!/did not complete an independent check/i.test(answer), "completed partner check is not misreported as no-answer", answer.slice(0, 400));
 
 // --- Turn 6b: a failing confirmation must be reported honestly, never as
 // a success (regression: a failed refill was answered "The refills are
@@ -198,6 +251,117 @@ function assertThrows(fn, label) {
   try { fn(); } catch { threw = true; }
   assert(threw, label);
 }
+
+// --- Chat confirmation through the REAL site.js dialog path ---
+// reviewActions is the confirm hook the browser chat installs on the
+// engine; it words its dialog from App.page.checkRefill / checkBooking.
+// A stub document lets the suite drive the real function in Node: the
+// dialog it builds is a tree of stub elements and the test clicks its
+// buttons. (Regression: site.js once imported script.js as a module
+// namespace, so App.page was undefined and every chat refill and
+// booking crashed inside this hook - "Cannot read properties of
+// undefined (reading 'checkRefill')" - while the dashboard, which never
+// uses this hook, kept working and hid the divergence.)
+class FakeEl {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.listeners = {};
+    this.className = "";
+    this.textContent = "";
+    this.tabIndex = 0;
+    this.open = false;
+    this.returnValue = "";
+  }
+  append(...kids) { for (const kid of kids) { kid.parent = this; this.children.push(kid); } }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  click() { for (const fn of this.listeners.click || []) fn({ target: this }); }
+  focus() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; for (const fn of this.listeners.close || []) fn({ target: this }); }
+  remove() {
+    this.removed = true;
+    if (this.parent) {
+      const at = this.parent.children.indexOf(this);
+      if (at >= 0) this.parent.children.splice(at, 1);
+      this.parent = null;
+    }
+  }
+  find(pred) {
+    if (pred(this)) return this;
+    for (const child of this.children) {
+      const hit = child.find?.(pred);
+      if (hit) return hit;
+    }
+    return null;
+  }
+}
+const fakeBody = new FakeEl("body");
+globalThis.document = {
+  createElement: (tag) => new FakeEl(tag),
+  body: fakeBody,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  baseURI: "http://careloop.test/",
+};
+const { reviewActions } = await import("../site.js");
+
+async function clickReviewButton(wantConfirm) {
+  for (let i = 0; i < 300; i++) {
+    const dialog = fakeBody.find((el) => el.className === "cl-review" && el.open);
+    if (dialog) {
+      const button = dialog.find((el) => wantConfirm ? el.className === "primary" : el.textContent === "Not now");
+      if (button) { button.click(); return true; }
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return false;
+}
+
+const chatEngine = new Engine({
+  baseUrl: "http://careloop.test/",
+  fetchImpl: fetchStub,
+  storage,
+  importModule: (url) => import(pathToFileURL(path.join(root, new URL(url).pathname)).href),
+  hooks: { onConsent: async () => "allow", onActionConfirm: async () => true },
+});
+await chatEngine.boot();
+chatEngine.onActionConfirm = (items) => reviewActions(items);
+
+// Chat refill, dialog accepted.
+App.page.reset();
+{
+  const turn = chatEngine.runTurn("Please request a refill for metformin.");
+  const clicked = await clickReviewButton(true);
+  const text = await turn;
+  assert(clicked, "chat refill opens the real site.js confirmation dialog");
+  assert(!App.page.checkRefill({ medicationId: "metformin" }).ok, "chat refill (accepted in dialog) is recorded");
+  assert(/refill requested/i.test(text), "chat refill (accepted in dialog) is reported", text.slice(0, 240));
+}
+// Chat refill, dialog declined.
+App.page.reset();
+{
+  const vBefore = App.page.version;
+  const turn = chatEngine.runTurn("Please request a refill for metformin.");
+  const clicked = await clickReviewButton(false);
+  const text = await turn;
+  assert(clicked, "chat refill (decline) opens the real site.js confirmation dialog");
+  assert(App.page.version === vBefore && App.page.checkRefill({ medicationId: "metformin" }).ok, "chat refill (declined in dialog) changes nothing");
+  assert(/declined at the confirmation/i.test(text), "chat refill (declined in dialog) is reported honestly", text.slice(0, 240));
+}
+// Chat booking, dialog accepted.
+App.page.reset();
+{
+  await chatEngine.runTurn("Margaret needs a blood test next week.");
+  const before = App.page.getState().appointments.length;
+  const turn = chatEngine.runTurn("The first one, please.");
+  const clicked = await clickReviewButton(true);
+  const text = await turn;
+  assert(clicked, "chat booking opens the real site.js confirmation dialog");
+  assert(/Booked:/.test(text), "chat booking (accepted in dialog) is confirmed", text.slice(0, 240));
+  assert(App.page.getState().appointments.length === before + 1, "chat booking (accepted in dialog) appears in page state");
+}
+delete globalThis.document;
 
 console.log(`\n${passed} passed, ${failures.length} failed.`);
 if (failures.length) process.exit(1);

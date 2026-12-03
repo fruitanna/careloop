@@ -372,6 +372,15 @@ function medicationAgent({ messages, tools }) {
   return { text: "I could not read the medication list, so I cannot check refills right now." };
 }
 
+// Partner replies that mean NO independent check was completed: a
+// refusal, skip or error from the runtime, the peer planner's
+// step-exhaustion fallback, its published-guidance fallback (its check
+// tool never ran), or its self-introduction (its tools were unavailable
+// to the planner). Only a real check result may carry the "Independent
+// check" label; anything else is reported as no-answer, with the actual
+// reply quoted as the reason instead of a generic "declined or skipped".
+const PARTNER_NO_ANSWER = /^(The user declined|Skipped|Error from|I used up my steps|From my published guidance|I am \w+, part of|I could not)/;
+
 function safetyReport(local, partnerResult) {
   if (!local) return "The local safety check did not run, so I have nothing reliable to report.";
   const lines = [`**CareLoop's own check of ${local.candidate}:** ${local.summary}`];
@@ -380,10 +389,13 @@ function safetyReport(local, partnerResult) {
   }
   if (partnerResult) {
     const text = partnerResult.text || (partnerResult.receipt ? JSON.stringify(partnerResult.receipt.result) : "");
-    if (text && !/^(The user declined|Skipped|Error from)/.test(text)) {
+    if (text && !PARTNER_NO_ANSWER.test(text)) {
       lines.push(`\n**Independent check from RxGuard Commons** (asked with your permission; it received only medicine names):\n${text}`);
+    } else if (text) {
+      const reason = text.replace(/\s+/g, " ").slice(0, 200);
+      lines.push(`\nRxGuard Commons did not complete an independent check (${reason}), so this rests on CareLoop's check alone.`);
     } else {
-      lines.push(`\nRxGuard Commons did not answer (${text ? "the request was declined or skipped" : "no reply"}), so this rests on CareLoop's check alone.`);
+      lines.push(`\nRxGuard Commons did not answer (no reply), so this rests on CareLoop's check alone.`);
     }
   }
   lines.push(`\n${local.disclaimer || ""} Please confirm with Hartley Pharmacy before Margaret takes ${local.candidate} for the first time.`);
@@ -419,9 +431,13 @@ function scheduleAgent({ messages, tools }) {
     }
     if (!res) {
       // No receipt result: the call errored or its outcome is unknown.
-      // Never invent a refusal reason ("the clinic refused it"), and
-      // never re-list the slot as open when its status is unknown.
-      return { text: `The booking did not go through (${receipt?.error || "the request failed"}). Nothing was booked - please check the page before trying again.` };
+      // Surface the actual error text the tool returned (a receipt's
+      // error, or the plain-text error when there is no receipt), never
+      // a generic "the request failed" and never an invented refusal
+      // reason ("the clinic refused it"); never re-list the slot as
+      // open when its status is unknown.
+      const detail = receipt?.error || bookResults[bookResults.length - 1]?.text || "the request failed";
+      return { text: `The booking did not go through (${detail}). Nothing was booked - please check the page before trying again.` };
     }
     // Refused with a real reason: offer alternatives.
     const slotResults = resultsFor(results, "website_find_appointment_slots");
@@ -603,7 +619,9 @@ function formatForeignResult(result) {
         else Object.values(value).forEach((v) => walk(v, depth + 1));
         return;
       }
-      lines.push(String(value));
+      // Only strings carry findings; bare numbers and booleans (counts,
+      // flags) are noise in a prose answer.
+      if (typeof value === "string" && value.trim()) lines.push(value);
     };
     walk(data, 0);
     if (lines.length) return lines.join("\n");

@@ -5,7 +5,7 @@
 // refused never opens a dialog at all.
 
 import { boot } from "./runtime/index.js";
-import * as App from "./script.js";
+import { App } from "./script.js";
 
 const GREETING = `Hello - I'm Margaret's care assistant. I can check her medicine safety, request refills, find and book clinic appointments, build the weekly shopping list and update her care plan. Try one of the suggestions below, or just ask. Everything here is demo data and stays in your browser.`;
 
@@ -120,6 +120,14 @@ function reviewActions(items) {
   });
 }
 
+// Exported for the Node test suite, which drives reviewActions with a
+// stub document to regression-test the chat confirmation path.
+export { DIALOGS, reviewActions };
+
+// Browser startup, guarded so importing this module under Node (tests)
+// has no side effects: it runs only where the assistant mount exists.
+const mountEl = typeof document !== "undefined" ? document.querySelector("#agent-app") : null;
+if (mountEl) {
 const { engine } = await boot("#agent-app", { originUrl: new URL("./", document.baseURI).href });
 engine.onActionConfirm = reviewActions;
 
@@ -154,3 +162,4 @@ document.querySelectorAll("[data-sample]").forEach((chip) => {
     form.requestSubmit();
   });
 });
+}

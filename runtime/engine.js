@@ -29,6 +29,16 @@ import { PeerLoader, ActionBridgeClient, McpClient, splitNetworkUrl } from "./re
 import { parseHocon, expandInstructions } from "./hocon.js";
 import { ProfileStore } from "./byok.js";
 
+// An agent's declared parameters need not be called "request". Pass every
+// argument on, so a peer agent that takes e.g. {medications: [...]} is not
+// handed an empty request.
+export function requestTextFor(args) {
+  if (typeof args?.request === "string") return args.request;
+  return Object.entries(args || {})
+    .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : value}`)
+    .join(". ");
+}
+
 export function toolNameForUrl(url) {
   const parts = new URL(url).pathname.split("/").filter(Boolean);
   const last = parts[parts.length - 1] || "partner";
@@ -391,7 +401,7 @@ export class Engine {
       if (!tool) {
         result = `Error from tool '${call.name}': that tool is not available to this agent.`;
       } else if (tool.kind === "agent") {
-        const request = String(call.args?.request || "");
+        const request = requestTextFor(call.args);
         const text = await this.invokeAgent(ctx, tool.name, request, budget, depth + 1, null);
         result = text;
       } else if (tool.kind === "action") {
@@ -431,7 +441,7 @@ export class Engine {
     const url = tool.partnerUrl;
     const origin = new URL(url).origin;
     const label = ctx.network.linkLabels[url] || toolNameForUrl(url);
-    const request = String(call.args?.request || "");
+    const request = requestTextFor(call.args);
     // Peer policy of the calling site: a closed policy refuses any origin
     // its manifest does not list, before any contact or consent card.
     const policy = ctx.manifest.peer_policy;
