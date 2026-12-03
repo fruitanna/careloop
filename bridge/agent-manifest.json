@@ -1,0 +1,1 @@
+{"actions":{"agentTools":["get_services_info"],"bridge":"./action-bridge.html","module":"./bridge-actions.js","version":1},"brand":"CareLoop Assistant","networks":[{"description":"Coordinate Margaret's care week: medication refills, clinic appointments, shopping and a shared family care plan.","front_man":"care_coordinator","hocon":"../careloop.network.json","name":"careloop"}]}

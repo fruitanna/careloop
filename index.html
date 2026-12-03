@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CareLoop - the family care desk that other agents can call</title>
+<meta name="description" content="CareLoop coordinates medicines, appointments, shopping and care tasks for an older parent - a small network of browser agents on the Open Agentic Web, callable by other agent sites.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="#top">CareLoop</a>
+    <nav>
+      <a href="#dashboard">Care dashboard</a>
+      <a href="#assistant">Assistant</a>
+      <a href="#how">How it works</a>
+    </nav>
+    <a class="badge" href="agent-manifest.json" title="This site publishes an agent manifest other sites can load">Agent-ready site · agent-manifest.json</a>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <h1>One calm desk for a parent's whole week of care.</h1>
+    <p class="lede">CareLoop keeps track of Margaret's medicines, clinic appointments, shopping and care tasks, and does the legwork: it checks medicine safety, requests refills, finds and books appointments, and builds the shopping list. It is a small network of cooperating agents that runs entirely in your browser - and other agent websites can call it, with your permission, the same way it calls them.</p>
+    <p class="notices">
+      <span class="chip">Demo data - Margaret is fictional</span>
+      <span class="chip">Runs 100% in your browser</span>
+      <span class="chip">No account, no key needed</span>
+      <span class="chip">Refills &amp; bookings always ask first</span>
+    </p>
+  </section>
+
+  <section id="dashboard" class="wrap">
+    <div id="care-app">
+    <h2>Margaret's care dashboard</h2>
+    <p class="section-note">This is the family's shared view. The assistant reads and updates the same state you see here - ask it to book or refill and watch the cards change.</p>
+    <p id="page-note" class="page-note" role="status"></p>
+
+    <div class="grid">
+      <article class="card summary-card">
+        <h3>Today at a glance</h3>
+        <div id="dash-summary"></div>
+      </article>
+
+      <article class="card">
+        <h3>Medicines</h3>
+        <table class="meds">
+          <thead><tr><th>Medicine</th><th>Dose</th><th>When</th><th>Left</th><th>Status</th></tr></thead>
+          <tbody id="med-list"></tbody>
+        </table>
+        <p class="fine">Allergy on record: <strong>penicillin</strong>. The assistant checks new medicines against the full list - and against an independent safety network - before saying anything is safe.</p>
+      </article>
+
+      <article class="card">
+        <h3>Appointments</h3>
+        <ul id="appt-list" class="rows"></ul>
+        <form id="book-form" class="mini-form">
+          <label>Service
+            <select id="book-service"></select>
+          </label>
+          <label>Available slot
+            <select id="book-slot"></select>
+          </label>
+          <button type="submit">Book selected slot</button>
+        </form>
+      </article>
+
+      <article class="card">
+        <h3>Weekly shopping</h3>
+        <ul id="shop-list" class="rows"></ul>
+        <button id="build-list" type="button">Build this week's list</button>
+        <p class="fine">Built from the diet plan (low sodium, low sugar) plus household staples and anything running low.</p>
+      </article>
+
+      <article class="card">
+        <h3>Care plan</h3>
+        <ul id="plan-list" class="rows"></ul>
+        <form id="task-form" class="mini-form">
+          <label>New task
+            <input id="task-text" type="text" placeholder="e.g. Arrange a flu jab" required>
+          </label>
+          <label>Who
+            <select id="task-owner">
+              <option>Family</option>
+              <option>Carer (Jo)</option>
+              <option>Margaret</option>
+              <option>Pharmacy</option>
+              <option>Clinic</option>
+            </select>
+          </label>
+          <label>When
+            <select id="task-due">
+              <option>Today</option>
+              <option>Tomorrow</option>
+              <option>This week</option>
+            </select>
+          </label>
+          <button type="submit">Add task</button>
+        </form>
+      </article>
+
+      <article class="card">
+        <h3>Profile &amp; facts</h3>
+        <dl class="facts">
+          <dt>Person</dt><dd>Margaret Doyle, 78 - lives alone, family nearby</dd>
+          <dt>Conditions</dt><dd>High blood pressure, type 2 diabetes, knee arthritis</dd>
+          <dt>Allergies</dt><dd>Penicillin</dd>
+          <dt>Diet</dt><dd>Low sodium, low sugar</dd>
+          <dt>GP</dt><dd>Dr. A. Patel, Riverside Clinic, 14 Elm Street</dd>
+          <dt>Pharmacy</dt><dd>Hartley Pharmacy - free delivery, 1-2 working days</dd>
+        </dl>
+      </article>
+
+      <article class="card partner-card">
+        <h3>Partner: RxGuard Commons</h3>
+        <p>An independent medication-safety network run by another site. When Margaret is prescribed something new, CareLoop's medication agent asks RxGuard for a second opinion - interactions and FDA recalls - before answering. Your assistant shows you a consent card first and sends only the medicine names, never Margaret's details.</p>
+        <p><a href="https://ihnpop.github.io/rxguard-commons/" target="_blank" rel="noopener">Visit RxGuard Commons</a> · <a href="links.json">See how the sites are linked (links.json)</a></p>
+      </article>
+    </div>
+    </div>
+  </section>
+
+  <section id="assistant" class="wrap">
+    <h2>Ask the care assistant</h2>
+    <p id="assistant-status" class="status-line" role="status"></p>
+    <div class="samples" aria-label="Things to try">
+      <button type="button" data-sample="Is ibuprofen safe with Margaret's current medicines?">Is ibuprofen safe with her medicines?</button>
+      <button type="button" data-sample="Please request a refill for metformin.">Request a metformin refill</button>
+      <button type="button" data-sample="Margaret needs a blood test next week.">Book a blood test next week</button>
+      <button type="button" data-sample="Build this week's shopping list.">Build the shopping list</button>
+      <button type="button" data-sample="How is Margaret doing this week?">How is Margaret doing?</button>
+    </div>
+    <div id="agent-app" class="assistant-box">
+      <div data-ns-slot="header"></div>
+      <div data-ns-slot="chat"></div>
+      <div data-ns-slot="agents"></div>
+      <div data-ns-slot="settings"></div>
+    </div>
+  </section>
+
+  <section id="how" class="wrap">
+    <h2>How it works - an Open Agentic Web site</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>A published agent network</h3>
+        <p>CareLoop publishes a network of four agents - a care coordinator and medication, schedule and errands specialists - as data any conforming runtime can load and run: <a href="agent-manifest.json">agent-manifest.json</a> and <a href="careloop.network.json">careloop.network.json</a> (source: <a href="careloop.hocon">careloop.hocon</a>). The network follows the Open Agentic Web MVP Profile 0.3: Neuro SAN data model, capability grounding, consent-gated partner calls, and bounded execution.</p>
+      </article>
+      <article class="card">
+        <h3>It acts on this page - carefully</h3>
+        <p>The agents use eight registered site actions to read and update the dashboard above. Refill requests and bookings are marked irreversible: the assistant shows you a confirmation dialog with the exact medicine or appointment first, and a version counter means a stale confirmation can never act twice.</p>
+      </article>
+      <article class="card">
+        <h3>Other sites can call it</h3>
+        <p>CareLoop shares one read-only action - public clinic and pharmacy information - through its <a href="bridge/action-bridge.html">action bridge</a>, so another family's agent site (or a clinic's) can ask CareLoop for visiting and contact facts. And CareLoop itself calls RxGuard Commons for independent medicine checks, with your consent, every time.</p>
+      </article>
+      <article class="card">
+        <h3>Your model, your key - or none</h3>
+        <p>With no setup, a built-in demo planner runs the agents locally: the whole flow works offline of any AI service and nothing leaves your browser. Add your own provider key under <em>AI model settings</em> and the same network runs on a real LLM - your key stays in this browser and is sent only to your provider, never to partner sites.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap footer">
+  <p>CareLoop is a demonstration built for the Cognizant Open Agentic Web Challenge. Margaret and all her details are fictional demo data stored only in this page. Nothing here is medical advice; medicine questions belong with Margaret's GP and pharmacist.</p>
+  <p><a href="agent-manifest.json">agent-manifest.json</a> · <a href="careloop.network.json">careloop.network.json</a> · <a href="links.json">links.json</a> · <a href=".well-known/nsdeploy.json">.well-known/nsdeploy.json</a></p>
+</footer>
+
+<script type="module" src="site.js"></script>
+</body>
+</html>

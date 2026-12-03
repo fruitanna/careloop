@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+  Action bridge for CareLoop.
+
+  Other agent sites load this page in a hidden frame before they run this
+  site's network. It reads agent-manifest.json in this folder, which names
+  bridge-actions.js, and shares the reads registered there with the callers
+  they list. It loads none of the site's page code.
+
+  Do not block framing for this folder.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="robots" content="noindex">
+    <title>CareLoop action bridge</title>
+    <script type="module" src="../runtime/action-bridge.js"></script>
+  </head>
+  <body></body>
+</html>

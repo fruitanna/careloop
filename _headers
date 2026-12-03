@@ -1,0 +1,18 @@
+# CareLoop's public agent artifacts are data other sites fetch cross-origin;
+# serve them (and the bridge) with permissive CORS. GitHub Pages already
+# sends Access-Control-Allow-Origin: * for all files, so this file is only
+# needed if the site is mirrored to a host that reads _headers (Netlify,
+# Cloudflare Pages). The bridge page must stay frameable by caller sites,
+# so no X-Frame-Options / frame-ancestors is set anywhere.
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+/careloop.network.json
+  Access-Control-Allow-Origin: *
+/careloop.hocon
+  Access-Control-Allow-Origin: *
+/links.json
+  Access-Control-Allow-Origin: *
+/.well-known/*
+  Access-Control-Allow-Origin: *
+/bridge/*
+  Access-Control-Allow-Origin: *
