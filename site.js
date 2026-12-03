@@ -67,7 +67,11 @@ function reviewActions(items) {
     const finish = (value) => {
       if (settled) return;
       settled = true;
-      dialog.close();
+      // finish() can run before showModal() - when the action would be
+      // refused and no dialog is ever asked for. close() on a dialog that
+      // was never opened throws, which used to reject the confirmation
+      // promise and turn the refusal into a silent "unknown" outcome.
+      if (dialog.open) dialog.close();
       dialog.remove();
       resolve(value);
     };

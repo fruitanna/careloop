@@ -103,6 +103,13 @@ function findService(text) {
   return SERVICE_WORDS.find((s) => s.words.some((w) => lower.includes(w)))?.id || "gp-check-up";
 }
 
+const SERVICE_NAMES = {
+  "gp-check-up": "GP check-up",
+  "blood-test": "Blood test",
+  physiotherapy: "Physiotherapy",
+  "diabetes-review": "Diabetes review",
+};
+
 // --- care_coordinator ---
 
 function coordinator({ messages, tools }) {
@@ -119,6 +126,20 @@ function coordinator({ messages, tools }) {
 
   const has = (name) => tools.some((t) => t.name === name);
   const delegate = (agent, request) => ({ toolCalls: [{ name: agent, args: { request } }] });
+
+  // An explicit date and time in the visitor's own words wins over the
+  // fuzzy slot-list match below: "Book 2026-12-05 08:00" must book Dec 5,
+  // not the first 08:00 slot on the offered list (which was Dec 4). The
+  // service comes from the slot being picked when it is on the offered
+  // list, else from the most recently offered slots - the bare message
+  // names no service, so guessing the default (GP check-up) books the
+  // wrong clinic diary.
+  const explicitSlot = /(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})/.exec(ask);
+  if (explicitSlot && has("schedule_agent")) {
+    const picked = findPickedSlot(messages, ask);
+    const serviceName = picked?.serviceName || lastOfferedService(messages) || SERVICE_NAMES[findService(ask)] || "appointment";
+    return delegate("schedule_agent", `Book the ${serviceName} on ${explicitSlot[1]} at ${explicitSlot[2].padStart(5, "0")}. The visitor picked this slot.`);
+  }
 
   // A picked slot: the ask names a time and follows an offered list, or the
   // visitor answers a booking question with "yes" after a booking.
@@ -209,11 +230,29 @@ function findPickedSlot(messages, ask) {
   const slotLines = [...text.matchAll(/(\d+)\.\s+([A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{4}) at (\d{2}:\d{2}) - ([^\n[]+)\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})\]/g)];
   if (!slotLines.length) return null;
   const lower = ask.toLowerCase();
+  // An explicit ISO date pins the slot: match the offered line with that
+  // date (and time, when one is given). When the date is not on the
+  // offered list, return null so the caller falls back to the most
+  // recently offered service instead of guessing.
+  const isoMatch = /(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?/.exec(lower);
+  if (isoMatch) {
+    const time = isoMatch[2]?.padStart(5, "0");
+    const chosen = slotLines.find((s) => s[5] === isoMatch[1] && (!time || s[6] === time));
+    if (chosen) return { date: chosen[5], time: chosen[6], serviceName: chosen[4].trim() };
+    return null;
+  }
   const byNumber = /(?:number|option|the)?\s*(first|second|third|fourth|fifth|1|2|3|4|5)(?:\s*one)?/.exec(lower);
   const timeMatch = /(\d{1,2}:\d{2})/.exec(lower);
   const weekdayMatch = /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/.exec(lower);
   let chosen = null;
-  if (timeMatch) chosen = slotLines.find((s) => s[3] === timeMatch[1].padStart(5, "0"));
+  // A weekday together with a time pins the day: "Thursday 08:00" must
+  // not fall through to the first 08:00 slot on another day.
+  if (timeMatch && weekdayMatch) {
+    const day = weekdayMatch[1].slice(0, 3);
+    const time = timeMatch[1].padStart(5, "0");
+    chosen = slotLines.find((s) => s[3] === time && s[2].toLowerCase().startsWith(day));
+  }
+  if (!chosen && timeMatch) chosen = slotLines.find((s) => s[3] === timeMatch[1].padStart(5, "0"));
   if (!chosen && weekdayMatch) {
     const day = weekdayMatch[1].slice(0, 3);
     chosen = slotLines.find((s) => s[2].toLowerCase().startsWith(day));
@@ -226,6 +265,16 @@ function findPickedSlot(messages, ask) {
   if (!chosen && /(book|yes|that one|go ahead)/.test(lower) && slotLines.length === 1) chosen = slotLines[0];
   if (!chosen) return null;
   return { date: chosen[5], time: chosen[6], serviceName: chosen[4].trim() };
+}
+
+// The service of the most recently offered slot list, for messages that
+// name a date but no service ("Book 2026-12-05 08:00" after a blood-test
+// offer means a blood test, not the GP default).
+function lastOfferedService(messages) {
+  const text = messages.map((m) => typeof m.content === "string" ? m.content : "").join("\n");
+  const slotLines = [...text.matchAll(/\d+\.\s+[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{4} at \d{2}:\d{2} - ([^\n[]+)\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/g)];
+  if (!slotLines.length) return null;
+  return slotLines[slotLines.length - 1][1].trim();
 }
 
 function findLastBooking(messages) {
@@ -308,12 +357,17 @@ function medicationAgent({ messages, tools }) {
     }
     const lines = [];
     for (const r of refillResults) {
-      const res = r.receipt?.result;
+      // A receipt that is missing or has no result means the call errored
+      // or its outcome is unknown - never report that as a success.
       if (r.receipt?.status === "cancelled") lines.push("One refill request was declined at the confirmation step, so nothing was sent for it.");
-      else if (res?.ok) lines.push(`${res.medication}: refill requested from ${res.pharmacy}, ready ${res.readyPretty} (reference ${res.reference}).`);
-      else if (res) lines.push(`${res.reason || "A refill was refused."}`);
+      else if (r.receipt?.status === "unknown") lines.push(`A refill request did not complete (${r.receipt.error || "unknown outcome"}). Nothing was sent - please check the page before trying again.`);
+      else if (!r.receipt) lines.push(`A refill request could not be sent (${r.text || "the request failed"}). Nothing was sent - please check the page and try again.`);
+      else if (r.receipt?.result?.ok) {
+        const res = r.receipt.result;
+        lines.push(`${res.medication}: refill requested from ${res.pharmacy}, ready ${res.readyPretty} (reference ${res.reference}).`);
+      } else if (r.receipt?.result) lines.push(`${r.receipt.result.reason || "A refill was refused."}`);
     }
-    return { text: lines.join("\n") || "The refills are sorted." };
+    return { text: lines.join("\n") || "I could not request a refill - the request did not go through and nothing was sent. Please check the page and try again." };
   }
   return { text: "I could not read the medication list, so I cannot check refills right now." };
 }
@@ -363,13 +417,19 @@ function scheduleAgent({ messages, tools }) {
     if (res?.ok) {
       return { text: `Booked: ${res.service}, ${res.datePretty} at ${res.time} (reference ${res.reference}). ${res.clinician} at Riverside Clinic.${res.note ? ` Note: ${res.note}` : ""}\n\nShall I add a ride to the care plan for it? Tom usually drives.` };
     }
-    // Refused: offer alternatives.
+    if (!res) {
+      // No receipt result: the call errored or its outcome is unknown.
+      // Never invent a refusal reason ("the clinic refused it"), and
+      // never re-list the slot as open when its status is unknown.
+      return { text: `The booking did not go through (${receipt?.error || "the request failed"}). Nothing was booked - please check the page before trying again.` };
+    }
+    // Refused with a real reason: offer alternatives.
     const slotResults = resultsFor(results, "website_find_appointment_slots");
     if (!slotResults.length && has("website_find_appointment_slots")) {
       return { toolCalls: [{ name: "website_find_appointment_slots", args: { service } }] };
     }
     const slots = slotResults[slotResults.length - 1]?.receipt?.result?.slots || [];
-    return { text: `That slot could not be booked: ${res?.reason || "the clinic refused it."}${slots.length ? `\n\nThe nearest open slots are:\n${slotListText(slots)}` : ""}` };
+    return { text: `That slot could not be booked: ${res.reason}${slots.length ? `\n\nThe nearest open slots are:\n${slotListText(slots)}` : ""}` };
   }
 
   if (/(what|already|booked|coming up)/i.test(request) && !/(find|book a|new|next available)/i.test(request)) {
@@ -449,6 +509,19 @@ function genericAgent({ agent, messages, tools }) {
 
   const internal = tools.filter((t) => t.kind === "agent");
   const websites = tools.filter((t) => t.name?.startsWith("website_"));
+
+  // A delegated internal agent has answered in this turn: relay its
+  // answer. Without this, the agent only sees website_ results, so it
+  // delegates to the same specialist again on every step until its step
+  // budget runs out ("I used up my steps...") - exactly what happened
+  // when CareLoop called RxGuard Commons, whose front agent delegates to
+  // an interaction auditor. Use this turn's results only, so an answer
+  // from an earlier turn is never replayed.
+  const turnResults = turnToolResults(messages);
+  const delegated = [...turnResults].reverse().find((r) => r.text && internal.some((t) => t.name === r.name));
+  if (delegated) {
+    return { text: delegated.text };
+  }
 
   // Delegate to the internal agent whose description best matches.
   if (internal.length) {
@@ -541,6 +614,12 @@ function formatForeignResult(result) {
 
 // --- the model itself ---
 
+// Tool-call ids must be unique within a turn: tool results are matched
+// back to their calls by id, and two calls made in the same millisecond
+// used to share an id (local-${Date.now()}-${i}), which misattributed
+// one call's receipt to the other.
+let callSeq = 0;
+
 const POLICIES = {
   care_coordinator: coordinator,
   medication_agent: medicationAgent,
@@ -560,8 +639,8 @@ export class LocalModel {
     const outcome = (policy || genericAgent)({ agent, messages, tools });
     return {
       text: outcome.text || "",
-      toolCalls: (outcome.toolCalls || []).map((call, i) => ({
-        id: `local-${Date.now()}-${i}`,
+      toolCalls: (outcome.toolCalls || []).map((call) => ({
+        id: `local-${++callSeq}`,
         name: call.name,
         args: call.args || {},
       })),

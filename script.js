@@ -334,10 +334,14 @@ if (typeof document !== "undefined") {
         : result.reason;
     });
 
-    // Booking form: service select fills the slot select from the same
-    // findSlots the assistant uses.
+    // Booking form: the service select is filled from the same SERVICES
+    // the assistant offers, and the slot select from the same findSlots
+    // the assistant uses - one source of truth for both.
     const serviceSel = document.querySelector("#book-service");
     const slotSel = document.querySelector("#book-slot");
+    if (serviceSel && !serviceSel.options.length) {
+      serviceSel.innerHTML = SERVICES.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
+    }
     const refreshSlots = () => {
       const found = page.findAppointmentSlots({ service: serviceSel.value });
       slotSel.innerHTML = found.ok && found.slots.length

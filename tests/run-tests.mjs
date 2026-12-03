@@ -88,9 +88,25 @@ assert(/Metformin: refill requested from Hartley Pharmacy/i.test(answer), "accep
 answer = await engine.runTurn("Margaret needs a blood test next week.");
 assert(/\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\]/.test(answer), "slot offer lists dated slots", answer.slice(0, 300));
 const appointmentsBefore = App.page.getState().appointments.length;
+
+// --- Turn 4b: an explicit ISO date in the visitor's words must win over
+// the fuzzy slot match (regression: "Book 2026-12-05 08:00" used to book
+// the first 08:00 slot on the list, Dec 4). Book the 2nd listed slot by
+// its own date and time, and check the diary got that date.
+{
+  const offered = [...answer.matchAll(/\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})\]/g)];
+  assert(offered.length >= 2, "offer lists at least two slots for the date test", answer.slice(0, 200));
+  const [, date, time] = offered[1];
+  const before = App.page.getState().appointments.length;
+  answer = await engine.runTurn(`Book ${date} ${time}`);
+  assert(new RegExp(`Booked: Blood test, .* at ${time}`).test(answer), "explicit-date booking is confirmed", answer.slice(0, 240));
+  const booked = App.page.getState().appointments.find((a) => a.date === date && a.time === time);
+  assert(!!booked, `explicit-date booking lands on ${date} (not the first slot of the day)`, JSON.stringify(App.page.getState().appointments.map((a) => `${a.date} ${a.time}`)));
+  assert(App.page.getState().appointments.length === before + 1, "explicit-date booking adds one appointment");
+}
 answer = await engine.runTurn("The first one, please.");
 assert(/Booked:/.test(answer), "picked slot is booked", answer.slice(0, 240));
-assert(App.page.getState().appointments.length === appointmentsBefore + 1, "booking appears in page state");
+assert(App.page.getState().appointments.length === appointmentsBefore + 2, "booking appears in page state (after the explicit-date booking above)");
 
 // --- Turn 5b: accept the offered ride, which lands on the care plan ---
 {
@@ -106,6 +122,24 @@ answer = await engine.runTurn("Is ibuprofen safe with Margaret's current medicin
 assert(consentLog.some((c) => c.peerOrigin === "https://ihnpop.github.io"), "consent was requested before contacting the partner");
 assert(/ibuprofen/i.test(answer) && /caution|kidney|blood pressure|bleeding/i.test(answer), "safety answer reports real findings", answer.slice(0, 400));
 assert(/RxGuard|independent/i.test(answer), "safety answer credits the independent check", answer.slice(0, 400));
+// Regression: the peer's front agent delegates to an internal auditor, and
+// the local planner used to ignore delegated agents' text replies, so it
+// re-delegated on every step until "I used up my steps...".
+assert(!/used up my steps/i.test(answer), "partner check completes instead of exhausting its steps", answer.slice(0, 400));
+assert(/blood pressure/i.test(answer), "partner check's own findings are relayed", answer.slice(0, 400));
+
+// --- Turn 6b: a failing confirmation must be reported honestly, never as
+// a success (regression: a failed refill was answered "The refills are
+// sorted."). The confirm hook throws here, as a broken dialog would.
+{
+  const vBefore = App.page.version;
+  engine.onActionConfirm = async () => { throw new Error("dialog failed"); };
+  answer = await engine.runTurn("Please request a refill for lisinopril.");
+  engine.onActionConfirm = async () => confirmAnswer;
+  assert(App.page.version === vBefore, "failed refill changes nothing");
+  assert(!/refill requested|refills are sorted/i.test(answer), "failed refill is not reported as success", answer.slice(0, 240));
+  assert(/did not complete|did not go through|could not be sent|not complete/i.test(answer), "failed refill is reported honestly", answer.slice(0, 240));
+}
 
 // --- Turn 7: shopping list ---
 answer = await engine.runTurn("Build this week's shopping list.");
@@ -118,7 +152,7 @@ assert(/shopping/i.test(answer), "shopping answer confirms the list", answer.sli
 // --- Turn 8: something CareLoop cannot do ---
 answer = await engine.runTurn("Can you book Margaret a flight to London next month?");
 assert(/can'?t|cannot|not able|outside|don'?t/i.test(answer), "out-of-scope request is refused plainly", answer.slice(0, 240));
-assert(App.page.getState().appointments.length === appointmentsBefore + 1, "refusal changed no state");
+assert(App.page.getState().appointments.length === appointmentsBefore + 2, "refusal changed no state");
 
 // --- Validation rejects bad networks ---
 assertThrows(() => compileNetwork({ tools: [
