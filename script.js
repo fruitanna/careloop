@@ -278,7 +278,7 @@ function renderInto(root, state, page) {
       <td>${m.refill
         ? `<span class="pill pill-ok">Refill requested - ready ${esc(m.refill.readyPretty)} (${esc(m.refill.reference)})</span>`
         : m.refillDue
-          ? `<span class="pill pill-warn">Refill due</span> <button type="button" class="mini-btn" data-refill="${esc(m.id)}">Request refill</button>`
+          ? `<span class="pill pill-warn">Refill due</span><br><button type="button" class="mini-btn" data-refill="${esc(m.id)}">Request refill</button>`
           : `<span class="pill">In good supply</span>`}</td>
     </tr>`).join("");
 
