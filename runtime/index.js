@@ -104,8 +104,8 @@ class ChatUI {
         <div class="cl-msgs" id="cl-msgs" aria-live="polite"></div>
         <form class="cl-form" id="cl-form">
           <label class="cl-sr" for="cl-input">Message the assistant</label>
-          <input id="cl-input" type="text" autocomplete="off" placeholder="Ask about refills, appointments, medicines, shopping...">
-          <button type="submit" id="cl-send">Send</button>
+          <input data-agent-check="input" id="cl-input" type="text" autocomplete="off" placeholder="Ask about refills, appointments, medicines, shopping...">
+          <button data-agent-check="send" type="submit" id="cl-send">Send</button>
         </form>`;
       this.msgs = this.chatSlot.querySelector("#cl-msgs");
       this.addBot(top.entry.description || "How can I help?");
